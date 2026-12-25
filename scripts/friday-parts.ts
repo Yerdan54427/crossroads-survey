@@ -25,7 +25,7 @@ function minuteQueues(data: Friday) {
 export function loadFridayReplay(files?: Map<string, string>) {
   const data: Friday = JSON.parse(gunzipSync(readFileSync('survey/friday/video.json.gz')).toString())
   if (
-    data.version !== 'L5-camera-2' ||
+    data.version !== 'L5-camera-3' ||
     data.step !== 1 ||
     data.stride !== 12 ||
     data.agents.length !== data.tracks.length

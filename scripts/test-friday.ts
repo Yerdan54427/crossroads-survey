@@ -9,6 +9,8 @@ import {
   nextGreen,
   quality,
   signalAt,
+  junctionSeconds,
+  stopSummary,
   type Motor,
   type Walker,
 } from '../src/friday/replay.ts'
@@ -21,7 +23,7 @@ const cars = data.agents.filter((a): a is Motor => a.body !== 'walk')
 const people = data.agents.filter((a): a is Walker => a.body === 'walk')
 const close = (actual: number, expected: number, tol = 0.001) =>
   assert.ok(Math.abs(actual - expected) <= tol, actual + ' ≠ ' + expected)
-assert.equal(data.version, 'L5-camera-2')
+assert.equal(data.version, 'L5-camera-3')
 assert.equal(data.stride, 12)
 assert.deepEqual(
   Object.keys(data.evidence)
@@ -43,10 +45,10 @@ assert.equal(outletIds.length, data.report.links)
 assert.equal(new Set(outletIds).size, outletIds.length)
 assert.ok(cars.every((a) => !outletIds.includes(a.id)))
 const rights = cars.filter((a) => a.gate !== null && a.release !== null && a.turn === 'right')
-assert.equal(rights.filter((a) => !a.stopEstimated && a.stopped === 0).length, 532)
-assert.equal(rights.filter((a) => !a.stopEstimated && a.stopped > 0).length, 118)
+assert.equal(rights.filter((a) => !a.stopEstimated && a.approachStopped === 0).length, 532)
+assert.equal(rights.filter((a) => !a.stopEstimated && a.approachStopped > 0).length, 118)
 assert.equal(rights.filter((a) => a.stopEstimated).length, 89)
-assert.equal(rights.filter((a) => a.stopEstimated && a.stopped > 0).length, 30)
+assert.equal(rights.filter((a) => a.stopEstimated && a.approachStopped > 0).length, 30)
 const through = new Map<string, number>()
 for (const a of people) {
   for (const key of new Set([a.id, a.legs[0].journey])) {
@@ -107,6 +109,13 @@ for (const [i, a] of data.agents.entries()) {
       assert.ok(Math.abs(track.yaw[k] - track.yaw[k - 1]) < 0.42, a.id + ' heading discontinuity')
   }
   if (a.body === 'walk') continue
+  for (const [begin, end] of a.stopSpans) {
+    assert.ok(end > begin)
+    const p = sample(track, (begin + end) / 2)
+    assert.equal(p.stopped, true)
+    assert.deepEqual([p.speed, p.accel, p.heading], [0, 0, null])
+    close(sample(track, begin).travelled, sample(track, end).travelled)
+  }
   if (!a.stopEstimated && a.gate !== null && a.release !== null) {
     // Do not count a queue still upstream of the survey gate. With repeated
     // waits the driving time between the first and last pause is excluded.
@@ -116,7 +125,8 @@ for (const [i, a] of data.agents.entries()) {
       (sum, [start, end]) => sum + Math.max(0, Math.min(hi, end) - Math.max(lo, start)),
       0,
     )
-    close(total, a.stopped, 0.002)
+    // Each end of an interval is rounded to its nearest packed millisecond.
+    close(total, a.approachStopped, 0.002 + 0.001 * a.stopSpans.length)
   }
   if (a.turn === 'right' && a.gate !== null && a.release !== null) {
     let frozen = 0,
@@ -128,13 +138,13 @@ for (const [i, a] of data.agents.entries()) {
       const t = a.start + track.time[k]
       if (t < a.gate || t > a.release) continue
       waiting ||= sample(track, track.time[k]).stopped
-      if (a.stopped === 0 && !a.stopEstimated) {
+      if (a.approachStopped === 0 && !a.stopEstimated) {
         const ds = track.travelled[k] - track.travelled[k - 1]
         frozen = ds < 0.001 ? frozen + track.time[k] - track.time[k - 1] : 0
         assert.ok(frozen < 1, a.id + ' artificial wait')
       }
     }
-    assert.equal(waiting, a.stopped > 0, 'inconsistent stop ' + a.id)
+    assert.equal(waiting, a.approachStopped > 0, 'inconsistent stop ' + a.id)
   }
   assert.equal(
     track.quality.some((q) => q & quality.linkedOutlet),
@@ -181,7 +191,7 @@ assert.ok(pre.pose.quality & quality.footway)
 assert.ok(observe('L5A-P000153', 35).pose.quality & quality.footway)
 
 const original = observe('L5A-V007150', 1899)
-assert.equal((original.agent as Motor).stopped, 0)
+assert.equal((original.agent as Motor).approachStopped, 0)
 assert.equal(original.pose.stopped, false)
 assert.ok(original.pose.speed < 0.5)
 assert.ok(observe('L5A-V007150', 1900).pose.travelled > original.pose.travelled + 0.12)
@@ -193,7 +203,7 @@ assert.ok(!get(data, 1980).visible.some((a) => a.index === joined.index))
 // A different right turn has a measured pause during a pedestrian crossing.
 const waiting = observe('L5A-V001646', 426)
 assert.equal(waiting.pose.stopped, true)
-assert.equal((waiting.agent as Motor).stopped, 1.75)
+assert.equal((waiting.agent as Motor).approachStopped, 1.75)
 assert.equal((waiting.agent as Motor).stopEstimated, false)
 close(waiting.pose.travelled, observe('L5A-V001646', 427).pose.travelled)
 assert.equal(observe('L5A-P003991', 426).agent.body, 'walk')
@@ -206,6 +216,33 @@ assert.equal(observe('L5A-V002607', 690.4).pose.stopped, true)
 assert.ok(observe('L5A-V002607', 690.15).pose.travelled > resumed.pose.travelled)
 assert.equal((observe('L5A-V000406', 66).agent as Motor).stopEstimated, true)
 assert.equal(observe('L5A-V000406', 66).pose.stopped, true)
+// This truck stopped inside the junction. The original upstream survey
+// ends before that stop. Rewinding must subtract the unplayed portion.
+const truck = observe('L5A-V008262', 2191.55)
+const truckAgent = truck.agent as Motor
+assert.equal(truckAgent.approachStopped, 0)
+assert.equal(truckAgent.stopSpans.length, 1)
+assert.equal(truck.pose.stopped, true)
+assert.deepEqual([truck.pose.speed, truck.pose.accel], [0, 0])
+assert.ok(truck.pose.distance < 0 && truck.pose.lane === 0)
+close(observe(truckAgent.id, 2156).pose.travelled, observe(truckAgent.id, 2268).pose.travelled)
+const movingAgain = observe(truckAgent.id, 2272)
+assert.ok(!movingAgain.pose.stopped && movingAgain.pose.speed > 1)
+close(stopSummary([truckAgent]).average, 114.85, 0.15)
+close(stopSummary([truckAgent], 2191.55).average, 37.06, 0.1)
+close(stopSummary([truckAgent], 2153).average, 0)
+close(stopSummary([truckAgent], 2181.55).average, 27.06, 0.1)
+const truckOnly = { ...data, agents: [truckAgent], tracks: [data.tracks[truck.index]] }
+const insideFrame = createPlayer(truckOnly)(truckOnly, 2191.55)
+assert.equal(insideFrame.visible.length, 1)
+assert.ok(insideFrame.queues.every(q => !q.n && !q.m))
+// A downstream stop after the outlet is visible but outside the statistic.
+const downstream = observe('L5A-V004792', 1400)
+assert.ok(downstream.pose.stopped)
+assert.equal(junctionSeconds(downstream.agent as Motor), 0)
+const both = { ...truckAgent, start: 0, release: 10, junctionEnd: 24, approachStopped: 3,
+  stopSpans: [[2, 5], [12, 16], [19, 28]] as [number, number][] }
+assert.deepEqual([9, 10, 15, 18, 21, 28].map(t => stopSummary([both], t).average), [0, 3, 6, 7, 9, 12])
 const show = createFridayPlayback(data)
 const screen = show(data, 1916, joined.index)
 assert.deepEqual(screen.trace!(1911), observe('L5A-V007150', 1911).pose)
@@ -291,7 +328,11 @@ assert.deepEqual(totals.turns, [1819, 719, 765, 30])
 assert.equal(totals.coverage, '85.18%')
 close(totals.speed, 3.5983)
 close(totals.delay, 33.34015)
-close(totals.stopped, 25.41262)
+close(totals.stopped, 25.521)
+assert.equal(cars.filter(a => junctionSeconds(a) > 0).length, 6)
+close(cars.reduce((sum, a) => sum + junctionSeconds(a), 0), 359.302)
+assert.equal(stopSummary(cars, 3600).average, totals.stopped)
+assert.deepEqual(stopSummary([both], 9), { count: 0, inside: 0, average: 0 })
 assert.equal(dashboard.minutes.reduce((sum, m) => sum + m.n, 0), 3333)
 close(dashboard.minutes.reduce((sum, m) => sum + m.seconds, 0), 3505.273333)
 assert.deepEqual(dashboard.minutes.slice(49, 51).map(m => m.n), [16, 5])

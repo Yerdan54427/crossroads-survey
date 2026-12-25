@@ -63,7 +63,7 @@ def main():
     full_url = f"{manifest['release']}/download/{manifest['tag']}/{full['filename']}"
     with gzip.open(HERE / "video.json.gz") as f:
         replay = json.load(f)
-    if replay["version"] != "L5-camera-2" or set(replay["evidence"]) != {
+    if replay["version"] != "L5-camera-3" or set(replay["evidence"]) != {
         source for sources in FILES.values() for source in sources
     }:
         raise ValueError("回放版本或输入清单有变，请先核对下载说明")

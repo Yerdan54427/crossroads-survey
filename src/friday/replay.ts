@@ -42,7 +42,8 @@ export interface Motor extends Actor {
   release: number | null
   sectionMetres: number | null
   delayProxy: number | null
-  stopped: number
+  approachStopped: number
+  junctionEnd: number | null
   stopSpans: [number, number][]
   stopEstimated: boolean
   continuation: string | null
@@ -52,6 +53,30 @@ export interface Motor extends Actor {
   firstLane: number
   lastLane: number
 }
+// The upstream survey ends at release. Intersect subsequent stops with the
+// visible part of the junction so seeks never credit time in the future.
+export function junctionSeconds(a: Motor, time = Infinity) {
+  if (a.release === null || a.junctionEnd === null || time <= a.release) return 0
+  const lo = a.release - a.start
+  const hi = Math.min(time, a.junctionEnd) - a.start
+  let seconds = 0
+  for (const [start, end] of a.stopSpans)
+    seconds += Math.max(0, Math.min(end, hi) - Math.max(start, lo))
+  return seconds
+}
+
+// Dashboard and live panel use the same population, including zero-stop cars.
+export function stopSummary(cars: Motor[], time = Infinity) {
+  let approach = 0, inside = 0, count = 0
+  for (const a of cars) {
+    if (a.release === null || a.release > time) continue
+    approach += a.approachStopped
+    inside += junctionSeconds(a, time)
+    count++
+  }
+  return { count, inside, average: count ? (approach + inside) / count : 0 }
+}
+
 export interface Leg {
   arm: Direction
   kind: 'main' | 'slip'
@@ -141,6 +166,7 @@ export interface Track {
   distance: Float64Array
   lane: Float64Array
   stops: [number, number][]
+  motor: boolean
   quality: Float64Array
   travelled: Float64Array
   curvature: Float64Array
@@ -196,10 +222,22 @@ export function decode(encoded: string, agent: Agent): Track {
   const [time, x, y, yaw, speed, east, north, heading, accel, distance, lane, quality] = cols
   if (i !== bytes.length || n < 2 || Math.abs(time[n - 1] - (agent.end - agent.start)) > 0.001)
     throw Error('视频轨迹时间不完整 ' + agent.id)
+  const stops = agent.body === 'walk' ? [] : agent.stopSpans
   const travelled = new Float64Array(n)
   for (let j = 1; j < n; j++) {
     if (time[j] <= time[j - 1]) throw Error('视频时间逆序 ' + agent.id)
     travelled[j] = travelled[j - 1] + Math.hypot(x[j] - x[j - 1], y[j] - y[j - 1])
+  }
+  // Keep the speed history and the live readout on the same zero baseline.
+  // A stationary keyframe pair alone is not evidence of a full survey stop.
+  if (agent.body !== 'walk') {
+    for (let j = 0; j < n; j++) {
+      if ((j > 0 && travelled[j - 1] === travelled[j]) ||
+          (j + 1 < n && travelled[j + 1] === travelled[j])) {
+        speed[j] = 0
+        accel[j] = 0
+      }
+    }
   }
   return {
     time,
@@ -213,7 +251,8 @@ export function decode(encoded: string, agent: Agent): Track {
     distance,
     lane,
     quality,
-    stops: agent.body === 'walk' ? [] : agent.stopSpans,
+    stops,
+    motor: agent.body !== 'walk',
     travelled,
     ...runningGear(agent.body, travelled, yaw),
     dx: slope(x, time),
@@ -244,6 +283,8 @@ export function sample(track: Track, time: number) {
   const travelled = cubic(track.travelled, track.ds)
   const step = track.travelled[j] - track.travelled[i]
   const s = step > 0 ? clamp((travelled - track.travelled[i]) / step, 0, 1) : f
+  const stopped = track.stops.some(([begin, end]) => time >= begin && time < end)
+  const still = stopped || (track.motor && step === 0)
   const q =
     f <= 0.0001 ? track.quality[i] : f >= 0.9999 ? track.quality[j] : track.quality[i] | track.quality[j]
   return {
@@ -256,12 +297,13 @@ export function sample(track: Track, time: number) {
     frontTurn: mix(track.frontTurn[i], track.frontTurn[j], s),
     travelled,
     initialYaw: track.yaw[0],
-    stopped: track.stops.some(([begin, end]) => time >= begin && time < end),
-    speed: linear(track.speed),
-    accel: q & quality.noAcceleration ? null : linear(track.accel),
+    stopped,
+    still,
+    speed: still ? 0 : linear(track.speed),
+    accel: still ? 0 : q & quality.noAcceleration ? null : linear(track.accel),
     east: linear(track.east),
     north: linear(track.north),
-    heading: q & quality.noHeading ? null : ((linear(track.heading) % 360) + 360) % 360,
+    heading: still || q & quality.noHeading ? null : ((linear(track.heading) % 360) + 360) % 360,
     distance: linear(track.distance),
     lane: Math.round(linear(track.lane)),
     quality: q,
@@ -320,7 +362,7 @@ export function createPlayer(source: Friday) {
         continue
       }
       cars++
-      if (pose.distance < 0 || !pose.lane) continue
+      if ((agent.release !== null && sampleTime >= agent.release) || pose.distance < 0 || !pose.lane) continue
       const id = agent.arm + pose.lane
       let lane = lanes.get(id)
       if (!lane) lanes.set(id, (lane = []))

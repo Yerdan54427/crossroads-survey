@@ -61,6 +61,9 @@ def station(tr, d, lat, road, slip):
         delta = np.hypot(np.diff(x), np.diff(y))
         w = fade((smooth(tr["v"]) - 0.20) / 0.28)
         delta *= (w[1:] + w[:-1]) / 2
+    # Do not integrate detector jitter as distance travelled during a stop.
+    if not slip:
+        delta[tr["waiting"][:-1]] = 0
     return monotonic(np.r_[0.0, delta.cumsum()], tr)
 
 
@@ -323,6 +326,7 @@ def car(tr, entry, release, ref, lines, exit_lane):
         remaining = (lines[arm] - (lat[-1] - d[-1])) / np.sqrt(2) if slip else 0
         s = travel - travel[-1] - max(0.0, remaining)
     if slip:
+        length = LAYOUT["radius"] * np.pi / 2 - LAYOUT["slipCrossing"] + 2.9
         x, z = slip_path(road, s)
         distance = -s
         lateral_d = distance + LAYOUT["bend"] + road["dx"] - stop - (LAYOUT["slipCrossing"] - 2.9)
@@ -362,6 +366,13 @@ def car(tr, entry, release, ref, lines, exit_lane):
             lateral_m = gaussian_filter1d(np.interp(grid, s, lat), 4, mode="nearest")
             z += np.interp(s, grid, lateral_m - lateral_m[0]) * fade(s / 6)
             tr["quality"][s > 0] |= 64
+    if release:
+        exit_time = project(release, "exit_t_clip_s")
+        if exit_time is None or exit_time <= passed:
+            # No timestamp for the exit. Limit the estimate to the modelled
+            # crossing path (for a right turn, the end of the slip curve).
+            exit_time = np.interp(length, s, t)
+        tr["junctionEnd"] = min(exit_time, t[-1])
     # Lane is an observation-based display estimate, numbered from the median.
     lane_now = (change - road["inboundStart"]) / road["laneWidth"] + 0.5
     lane_now = np.where(distance >= 0, np.clip(lane_now, 1, road["inbound"]), 0)

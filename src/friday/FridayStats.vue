@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { ArrowRight, LocateFixed, X } from 'lucide-vue-next'
 import { clock, names, type Direction } from '../survey/types'
 import { friday } from './source'
-import { bodies, turns, inGap, type Frame, type Motor } from './replay'
+import { bodies, turns, inGap, stopSummary, type Frame, type Motor } from './replay'
 
 const props = defineProps<{
   time: number
@@ -30,8 +30,7 @@ const cars = friday.agents.filter((a): a is Motor => a.body !== 'walk')
 const incoming = computed(() => cars.filter((a) => !props.selected || a.arm === props.selected))
 const seen = computed(() => incoming.value.filter((a) => a.gate !== null && a.gate <= props.time))
 const recent = computed(() => seen.value.filter((a) => a.gate !== null && a.gate > props.time - 60).length)
-const released = computed(() => incoming.value.filter((a) => a.release !== null && a.release <= props.time))
-const delay = computed(() => released.value.reduce((s, a) => s + a.stopped, 0) / released.value.length)
+const stops = computed(() => stopSummary(incoming.value, props.time))
 const queues = computed(() => props.frame.queues.filter((q) => !props.selected || props.selected === q.dir))
 const scale = computed(() => Math.max(50, ...queues.value.map((q) => Math.ceil(q.m / 50) * 50)))
 const distribution = computed(() =>
@@ -103,15 +102,18 @@ const lanes = {
     <p v-if="!queueUnavailable">按视频可见的停车车辆估算至最远车尾。缺少停车记录时，要求速度连续至少 1 秒低于 0.5 m/s，并核对位移。</p>
     <p v-else-if="!missing">片段边界的连续停车记录不足，暂不显示排队估计。</p>
     <div class="pair">
-      累计过停止线或让行线 <b>{{ released.length }} 辆</b>
+      累计过停止线或让行线 <b>{{ stops.count }} 辆</b>
     </div>
     <div class="pair">
-      过线车辆可见平均停车时长 <b>{{ released.length ? delay.toFixed(1) + ' s' : '—' }}</b>
+      过线车辆可见平均停车时长 <b>{{ stops.count ? stops.average.toFixed(1) + ' s' : '—' }}</b>
+    </div>
+    <div class="pair">
+      路口内累计停车 <b>{{ stops.inside.toFixed(1) }} s</b>
     </div>
     <div v-if="!selected" class="pair">
       当前可见轨迹 <b v-if="missing">缺测</b><b v-else>{{ frame.cars }} 辆 · {{ frame.people }} 人</b>
     </div>
-    <p>接续出口轨迹不重复计数。停车时长按上游断面至过线的区间计算，仅拍到过线时按镜头内的停车估计。</p>
+    <p>平均时长包含过线前的调查区间停车和过线后至驶出路口的可见停车。路口内累计值为各车截至当前的停车秒数之和，不计入进口排队。</p>
     <h3>车型与转向 · 含补全</h3>
     <div class="distributions">
       <div v-for="item in [...distribution, ...byTurn]" :key="item.name" class="pair">

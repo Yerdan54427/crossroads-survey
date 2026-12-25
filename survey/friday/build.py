@@ -26,7 +26,7 @@ from outlets import outlet, receiving_lane, references
 from pack import STRIDE, pack
 from projection import car, fade, outlet_crossing, walk, yield_lines
 from registration import SIZES, fit_approach, stop_lanes
-from stopping import intervals, occupied_crossing, stops
+from stopping import hold_positions, intervals, occupied_crossing, stops
 
 
 def tag(raw):
@@ -120,7 +120,8 @@ def motors(report):
             # The source also includes donor lags for unmatched entries.
             sectionMetres=float(entry["gate_offset_est_m"]) if entry and release else None,
             delayProxy=float(entry["delay_proxy_s"]) if entry and release else None,
-            stopped=round(stopped, 3),
+            approachStopped=round(stopped, 3),
+            junctionEnd=tr["junctionEnd"] if release else None,
             stopSpans=intervals(tr),
             stopEstimated=estimated,
             continuation=matches[key] if joined else None,
@@ -135,6 +136,7 @@ def motors(report):
         vehicles = grouped.pop(arm)
         fit_approach(arm, vehicles)
         for meta, tr, x, y, d, lane, _ in vehicles:
+            hold_positions(tr, x, y)
             yield pack(tr, x, y, d, lane, meta)
 
 
@@ -224,7 +226,7 @@ def main():
         )
     }
     data = dict(
-        version="L5-camera-2",
+        version="L5-camera-3",
         gap=dict(start=GAP_START, end=GAP_END),
         step=1,
         stride=STRIDE,

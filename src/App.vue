@@ -63,7 +63,7 @@ async function toggleFull() {
     <Dialog v-else-if="help && $route.path === '/analysis' && !isSunday" title="周五成果分析" @close="help = false">
       <p>顶部六项指标汇总全路口。选择进口可以筛选下方图表。橙色区间没有视频，图表保留两端有记录的部分，不补车。</p>
       <p>流量、车型和转向只看上游断面。区间速度和估算延误只用同一车辆在相机时段内先后通过上游断面和停止线或让行线的行程。</p>
-      <p>排队按首页视频轨迹逐秒估计。停车时长只统计画面中可见的停车时间，估算延误还包括低速行驶造成的时间损失。</p>
+      <p>排队按首页视频轨迹逐秒估计。停车时长包含过线前调查区间停车和过线后路口内的可见停车。区间延误只计算到停止线或让行线。</p>
     </Dialog>
     <Dialog v-else-if="help" title="使用说明" @close="help = false">
       <p>

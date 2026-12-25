@@ -7,11 +7,11 @@ from scipy.optimize import isotonic_regression
 
 
 def intervals(tr):
-    """Separate stop annotations so they do not change video keyframe selection."""
+    """Use the same millisecond clock as the packed motion keyframes."""
     t = tr["t"] - tr["t"][0]
     changes = np.diff(np.r_[False, tr["waiting"], False])
     return [
-        [round(float(t[a]), 6), round(float(t[min(b, len(t) - 1)]), 6)]
+        [round(float(t[a]), 3), round(float(t[min(b, len(t) - 1)]), 3)]
         for a, b in np.flatnonzero(changes).reshape(-1, 2)
     ]
 
@@ -49,6 +49,11 @@ def stops(tr, raw, entry, gate, passed):
     # extend beyond it. Mark those frames without adding time to the label.
     if gate is not None and gate > t[0]:
         mark_bouts(tr, t[0], gate)
+    # A zero on the upstream survey says nothing about a subsequent stop.
+    # Keep visible downstream pauses for animation too. The statistics window
+    # ends at the exit crossing, even if the track continues for much longer.
+    if passed is not None:
+        mark_outbound(tr, passed)
     measured = entry is not None and entry["strict_stop_s"] != ""
     recorded = float(entry["strict_stop_s"]) if measured else None
     if recorded == 0:
@@ -82,6 +87,68 @@ def mark_bouts(tr, lo, hi):
         tr["waiting"][a:b] = True
         duration += length
     return duration
+
+
+def mark_outbound(tr, passed):
+    """Estimate stops after the stop/yield line without bridging missing video."""
+    t = tr["t"]
+    valid = (t >= passed) & ((tr["quality"] & 1) == 0)
+    low = valid & median_filter(tr["v"] < 0.5, size=5, mode="nearest")
+    if not low.any():
+        return
+
+    # A brief detector fluctuation can move the box and immediately return it
+    # to the same spot. Only bridge it if both sides are stationary, the
+    # centre returns within 30 cm and the whole excursion stays within 60 cm.
+    def offset(i, j):
+        return np.hypot(tr["x"][j] - tr["x"][i], tr["y"][j] - tr["y"][i])
+
+    groups = np.flatnonzero(np.diff(np.r_[False, low, False])).reshape(-1, 2)
+    for (a, b), (c, d) in zip(groups, groups[1:]):
+        if t[c] - t[b - 1] > 2 or not valid[b:c].all():
+            continue
+        if min(t[b - 1] - t[a], t[d - 1] - t[c]) < 0.5:
+            continue
+        if offset(b - 1, c) <= 0.30 and offset(b - 1, slice(b, c)).max() <= 0.60:
+            low[b:c] = True
+
+    for a, b in np.flatnonzero(np.diff(np.r_[False, low, False])).reshape(-1, 2):
+        # Do not extrapolate across a missing observation or past the last frame.
+        end = b if b < len(t) and valid[b] else b - 1
+        if t[end] - t[a] < 1 - 0.002:
+            continue
+        # Compare short medians so a single jittery frame at a boundary
+        # cannot reject a pause. Also reject gradual creeping or a round trip.
+        centre = np.array([tr["x"][a:b], tr["y"][a:b]])
+        shift = np.median(centre[:, -5:], axis=1) - np.median(centre[:, :5], axis=1)
+        if np.linalg.norm(shift) > 0.5 or np.max(np.ptp(centre, axis=1)) > 1.0:
+            continue
+        tr["waiting"][a:end] = True
+
+
+def hold_positions(tr, x, y):
+    """Pin each stop and taper small projection corrections into adjacent motion."""
+    t = tr["t"]
+    bouts = np.flatnonzero(np.diff(np.r_[False, tr["waiting"], False])).reshape(-1, 2)
+    if not len(bouts):
+        return
+    # Warp the along-path distance monotonically. This avoids reversing,
+    # changing lanes or jumping forward on the first frame after a pause.
+    distance = np.r_[0., np.hypot(np.diff(x), np.diff(y)).cumsum()]
+    corrected = distance.copy()
+    for a, b in bouts:
+        b = min(b, len(t) - 1)
+        corrected[a:b + 1] = np.median(distance[a:b + 1])
+    for a, b in zip(np.r_[0, bouts[:, 1]], np.r_[bouts[:, 0], len(t) - 1]):
+        if b <= a + 1:
+            continue
+        sl = slice(a, b + 1)
+        fade = min(0.75, (t[b] - t[a]) / 2)
+        left = np.maximum(0, 1 - (t[sl] - t[a]) / fade)
+        right = np.maximum(0, 1 - (t[b] - t[sl]) / fade)
+        corrected[sl] = distance[sl] + left * (corrected[a] - distance[a]) + right * (corrected[b] - distance[b])
+    for column in (x, y):
+        column[:] = np.interp(corrected, distance, column)
 
 
 def right_progress(tr, travel, gate, passed):

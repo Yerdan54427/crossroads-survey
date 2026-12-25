@@ -17,6 +17,9 @@ def reduce(t, x, y, tr, yaw, walking):
     grid = (t / dt + 0.5).astype(np.int64)
     keep = np.r_[True, (np.diff(grid) != 0) | (np.diff(tr["quality"]) != 0)]
     keep[:-1] |= np.diff(tr["quality"]) != 0
+    if not walking:
+        # Keep both endpoints of each plateau even when all motion is subpixel.
+        keep[1:] |= np.diff(tr["waiting"])
     keep[-1] = True
     for _ in range(3):
         idx = np.flatnonzero(keep)

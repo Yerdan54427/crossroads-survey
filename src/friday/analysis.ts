@@ -1,5 +1,5 @@
 import { clock, directions, mean, type Direction } from '../survey/types.ts'
-import { bodies, turns, type Friday, type Motor } from './replay.ts'
+import { bodies, turns, stopSummary, type Friday, type Motor } from './replay.ts'
 
 export type QueueMinutes = Record<Direction, (number | null)[]>
 type Entry = Motor & { gate: number }
@@ -22,7 +22,7 @@ export function cameraAnalysis(data: Friday & { queueMinutes: QueueMinutes }) {
   })
   function summarize(dir?: Direction) {
     const group = entries.filter(a => !dir || a.arm === dir)
-    const released = cars.filter(a => (!dir || a.arm === dir) && a.release !== null)
+    const stops = stopSummary(dir ? cars.filter(a => a.arm === dir) : cars)
     const paired = group.filter(a => a.release !== null)
     const seconds = paired.reduce((sum, a) => sum + a.release! - a.gate, 0)
     const distance = paired.reduce((sum, a) => sum + a.sectionMetres!, 0)
@@ -36,8 +36,8 @@ export function cameraAnalysis(data: Friday & { queueMinutes: QueueMinutes }) {
       speed: 3.6 * distance / seconds,
       delay,
       los: level(delay),
-      released: released.length,
-      stopped: mean(released.map(a => a.stopped)),
+      released: stops.count,
+      stopped: stops.average,
       classes: Object.keys(bodies).map(key => group.filter(a => a.body === key).length),
       turns: Object.keys(turns).map(key => group.filter(a => a.turn === key).length),
     }

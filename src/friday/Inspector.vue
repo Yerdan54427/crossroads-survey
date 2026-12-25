@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { CarFront, Footprints, LocateFixed, X } from 'lucide-vue-next'
 import { clock, names } from '../survey/types'
-import { bodies, turns, quality, type Visible } from './replay'
+import { bodies, turns, quality, junctionSeconds, type Visible } from './replay'
 import { wheelbase, steerDegrees } from '../intersection/wheels'
 
 const props = defineProps<{
@@ -38,6 +38,11 @@ const title = computed(() => {
 const state = computed(() => {
   const agent = a.value
   if (agent.body === 'walk') return p.value.speed > 0.18 ? '步行中' : '停留'
+  if (agent.release !== null && props.time >= agent.release) {
+    if (p.value.stopped)
+      return agent.junctionEnd !== null && props.time < agent.junctionEnd ? '路口内停车（估计）' : '驶出后停车（估计）'
+    return p.value.still ? '已过线 · 静止' : '已过线'
+  }
   if (p.value.quality & quality.partialTrack) return '仅见局部轨迹'
   if (p.value.lane === 0) return agent.release === null ? '过线位置补估' : '已过线'
   const lane =
@@ -46,8 +51,10 @@ const state = computed(() => {
     const inferred = agent.stopEstimated || (agent.gate !== null && props.time < agent.gate)
     return lane + (inferred ? ' · 停车估计' : ' · 停车')
   }
+  if (p.value.still) return lane + ' · 静止'
   return lane + (p.value.speed < 0.5 ? ' · 缓行' : '')
 })
+const inside = computed(() => a.value.body === 'walk' ? 0 : junctionSeconds(a.value, props.time))
 const steer = computed(() => {
   const agent = a.value
   if (agent.body === 'walk' || p.value.speed < 0.35) return '—'
@@ -127,7 +134,8 @@ const chart = computed(() => {
     <template v-if="locked">
       <div class="line" v-if="a.body !== 'walk'">
         <span>{{ state }}</span>
-        <b v-if="item.gap !== null">前车净距 {{ item.gap.toFixed(1) }} m</b>
+        <b v-if="inside > 0">路口内累计 {{ inside.toFixed(1) }} s</b>
+        <b v-else-if="item.gap !== null">前车净距 {{ item.gap.toFixed(1) }} m</b>
         <b v-else-if="p.distance >= 0"
           >距{{ a.turn === 'right' ? '让行线' : '停止线' }} {{ p.distance.toFixed(1) }} m</b
         >
