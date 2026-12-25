@@ -1,0 +1,13 @@
+.deck{background:#fff;padding:16px;color:#1e293b;box-sizing:border-box}
+.transport{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.transport button{flex:0 0 34px;width:34px;height:34px;padding:0;border-radius:50%;background:#eef2f7;color:#1e293b;cursor:pointer}
+.transport button:nth-of-type(2){background:#2563eb;color:#fff}
+.transport span{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.transport input[type=range]{flex:1 1 160px;min-width:0;accent-color:#2563eb}
+.transport select{flex:0 0 auto;max-width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1e293b}
+.jumps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.jumps button{min-width:0;padding:8px 6px;border-radius:10px;background:#e0edff;color:#1d4ed8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+@media(max-width:700px){
+.transport input[type=range]{order:9;flex:1 0 100%;width:100%}
+.jumps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

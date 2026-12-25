@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { createRouter, createWebHashHistory, isNavigationFailure, NavigationFailureType } from 'vue-router'
 
 const Home = () => import('./pages/Home.vue')
-const Control = () => import('./pages/Control.vue')
+const Control = () => import('./pages/Timing.vue')
 const Analysis = () => import('./pages/Analysis.vue')
 
 export const router = createRouter({

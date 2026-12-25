@@ -1,0 +1,26 @@
+{
+  "instruction": "未来5分钟，西进口车流增加10%，并优先疏通西进口",
+  "seed": 78000004,
+  "before": 171,
+  "after": 188,
+  "scenarios": {
+    "original": {
+      "westWait": 2813,
+      "wait": 7721,
+      "passed": 336,
+      "green": 95
+    },
+    "baseline": {
+      "westWait": 3075,
+      "wait": 8157,
+      "passed": 350,
+      "green": 105
+    },
+    "optimized": {
+      "westWait": 2852,
+      "wait": 8077,
+      "passed": 349,
+      "green": 110
+    }
+  }
+}

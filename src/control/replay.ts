@@ -136,7 +136,7 @@ function scene(record: Tracks, row: Plan, r: Decision): Simulation {
   return { trips, snapshots, frames: record.frames, lights: row.spans }
 }
 
-export async function decode({result:r, tracks}: Example): Promise<Pair> {
+export async function verifiedRecording({result:r, tracks}: Example): Promise<Recording> {
   const raw = Uint8Array.from(atob(tracks), c => c.charCodeAt(0))
   const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))
   const data: Recording = await new Response(stream).json()
@@ -153,6 +153,12 @@ export async function decode({result:r, tracks}: Example): Promise<Pair> {
       r.target_saved !== r.base.target_wait-r.plan.target_wait ||
       r.after_saved !== r.base.with_recovery.wait-r.plan.with_recovery.wait)
     throw Error('方案差值与轨迹不匹配。')
+  return data
+}
+
+export async function decode(example: Example): Promise<Pair> {
+  const {result:r} = example
+  const data = await verifiedRecording(example)
   const base = scene(data.base, r.base, r)
   return { base, plan: data.plan ? scene(data.plan, r.plan, r) : base }
 }

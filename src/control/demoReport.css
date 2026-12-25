@@ -1,0 +1,24 @@
+.insights{display:flex;flex-direction:column;gap:14px;width:100%;min-width:0;box-sizing:border-box}
+.insights section{background:#fffdf9;border:1px solid #ece7de;border-radius:16px;box-shadow:0 6px 18px rgba(24,40,70,.07);padding:16px;min-width:0}
+.insights header{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.insights h2{margin:0;font-size:17px;line-height:1.35;font-weight:700;color:#1c2b3a;letter-spacing:.01em}
+.insights .source{margin:0;flex:none;display:inline-flex;align-items:center;font-size:12px;font-weight:700;color:#0879c6;background:#e8f3fb;border-radius:999px;padding:2px 8px;line-height:1.5;white-space:nowrap}
+.insights .instruction{margin:10px 0 0;font-size:16px;line-height:1.55;color:#2f3e4d;text-wrap:balance}
+.insights dl{margin:12px 0 0;display:flex;flex-direction:column;gap:8px}
+.insights dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.insights dt{font-size:13px;color:#566a79}
+.insights dd{margin:0;font-size:15px;font-weight:600;color:#1c2b3a;font-variant-numeric:tabular-nums;white-space:nowrap}
+.insights .report{flex:1;display:flex;flex-direction:column}
+.insights caption{caption-side:top;text-align:left;font-size:13px;color:#566a79;padding-bottom:8px}
+.insights table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12px;font-size:14px}
+.insights th,.insights td{padding:9px 5px;border-bottom:1px solid #f0ece5;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.insights th:first-child,.insights td:first-child{width:40%;text-align:left;white-space:normal;color:#4a5a6a}
+.insights thead th{font-size:13px;font-weight:600;color:#566a79}
+.insights td{font-variant-numeric:tabular-nums;color:#2f3e4d}
+.insights .active{background:#eef7fd;color:#0879c6;font-weight:700}
+.insights thead .active{border-radius:6px 6px 0 0}
+.insights .delta{margin:12px 0 0;padding:10px 12px;border-radius:8px;background:#e6f6f4;font-size:14px;line-height:1.55;color:#245c58}
+.insights .delta strong{color:#0d6f68}
+.insights .note{margin:10px 0 0;font-size:13px;line-height:1.55;color:#566a79}
+@media (max-width:520px){.insights section{padding:14px}.insights table{font-size:13px}.insights th,.insights td{padding:7px 3px}.insights th:first-child,.insights td:first-child{width:38%}}
+@media (prefers-reduced-motion:reduce){.insights *{transition:none}}

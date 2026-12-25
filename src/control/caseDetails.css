@@ -1,0 +1,126 @@
+.details {
+  margin-top: 16px;
+  padding: 16px;
+  min-width: 0;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.details header,
+.edits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.details h2 {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.details button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #eaf2ff;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.details button:hover {
+  background: #dbeafe;
+}
+
+.tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 16px;
+}
+
+.scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #eef2f7;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+caption {
+  padding: 6px 0;
+  text-align: left;
+  font-weight: 600;
+}
+
+tr.chosen {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+@media (max-width: 930px) {
+  .tables {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  th,
+  td {
+    padding: 6px 3px;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .tables > .scroll:first-child table tr:first-child > :first-child,
+  .tables > table:first-child tr:first-child > :first-child {
+    width: 12%;
+  }
+
+  .tables > .scroll:first-child table tr:first-child > :nth-child(2),
+  .tables > .scroll:first-child table tr:first-child > :nth-child(3),
+  .tables > .scroll:first-child table tr:first-child > :nth-child(4),
+  .tables > table:first-child tr:first-child > :nth-child(2),
+  .tables > table:first-child tr:first-child > :nth-child(3),
+  .tables > table:first-child tr:first-child > :nth-child(4) {
+    width: 29.3333%;
+  }
+
+  .tables > .scroll:last-child table tr:first-child > :first-child,
+  .tables > table:last-child tr:first-child > :first-child {
+    width: 35%;
+  }
+
+  .tables > .scroll:last-child table tr:first-child > :last-child,
+  .tables > table:last-child tr:first-child > :last-child {
+    width: 25%;
+  }
+}
