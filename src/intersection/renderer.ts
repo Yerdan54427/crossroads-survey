@@ -28,8 +28,9 @@ function content(scene: Scene) {
       const state = frame.lights[bearings[i]]
       heads[0](state.left)
       heads[1](state.straight)
-      pedestrian!.inbound(state.walkIn, false)
-      pedestrian!.outbound(state.walkOut, false)
+      // A person leaving the refuge faces the lamp on the curb, and vice versa.
+      pedestrian!.inbound(state.walkInFromRefuge ?? state.walkIn, false, state.walkIn)
+      pedestrian!.outbound(state.walkOutFromRefuge ?? state.walkOut, false, state.walkOut)
     })
     return highlight?.follow && item ? item.pose : null
   }

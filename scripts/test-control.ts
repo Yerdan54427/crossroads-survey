@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { decodeFriday, readRecording } from '../src/control/friday.ts'
 import { decode, dirs, displayLane, phaseAt, type Example } from '../src/control/replay.ts'
 import { approaches } from '../src/scene/lanes.ts'
 import { routeFor } from '../src/scene/routes.ts'
@@ -94,3 +95,63 @@ for (const key of ['samples', 'missing', 'window', 'recovery', 'per-arm', 'extra
 }
 assert.equal(frames, 9384)
 console.log('智能配时核验通过 ·', examples.length, '组对照，', frames, '帧，含黄灯、全红与错配拒绝')
+
+const flows: Example[] = [1,2,3].map(i => JSON.parse(
+  readFileSync(new URL(`../src/control/vehicle-demo/v5-${i}.json`, import.meta.url), 'utf8'),
+))
+for (const [i, ex] of flows.entries()) {
+  const {result:r} = ex, f = r.flow!
+  const pair = await decode(ex)
+  assert.deepEqual([f.arm,f.before,f.after,f.enteredBefore,f.enteredAfter],
+    [['W',241,265,240,264],['N',122,104,122,104],['W',171,188,171,188]][i])
+  assert.deepEqual(pair.base.frames[0],pair.plan.frames[0])
+  assert.notEqual(r.route_hash,r.plan_route_hash)
+  assert.equal(r.finish-r.end,60)
+  const bad = structuredClone(ex)
+  bad.result.plan_route_hash = r.route_hash
+  await assert.rejects(decode(bad), /不匹配/)
+  const wrongCount = structuredClone(ex)
+  wrongCount.result.flow!.enteredAfter++
+  await assert.rejects(decode(wrongCount), /不匹配/)
+}
+const combined = flows[2], timing = combined.timing!
+const afterFlow = await decode(combined), sameTraffic = await decode(timing)
+assert.equal(combined.result.plan_route_hash, timing.result.route_hash)
+assert.deepEqual(afterFlow.plan.frames, sameTraffic.base.frames)
+assert.deepEqual(afterFlow.plan.lights, sameTraffic.base.lights)
+assert.deepEqual(timing.result.plan.green, [110,50,40,30])
+assert.deepEqual([timing.result.target_saved,timing.result.saved,timing.result.after_saved], [223,80,104])
+console.log('第五轮三组车流及新车流下的配时对照通过，含同一初态、发车与入网、需求摘要和恢复段。')
+
+const friday = await readRecording(new Blob([readFileSync(new URL('../src/control/friday-60.json.gz', import.meta.url))]))
+assert.deepEqual([friday.vehicles, friday.people, friday.replay.frames.length, friday.end], [69, 5, 120, 59.5])
+const zero = friday.at(0)
+assert.deepEqual([zero.lights.S.walkIn, zero.lights.S.walkInFromRefuge], [false, true])
+assert.equal(friday.at(4.49).lights.W.straight, 'green')
+assert.equal(friday.at(4.5).lights.W.straight, 'amber')
+assert.equal(friday.at(7.5).lights.W.straight, 'red')
+assert.equal(friday.at(9.5).lights.E.straight, 'green')
+const west = zero.visible.find(v => v.agent.id === 'L5A-V000041')!
+assert.equal(west.lane, 'W_in_4')
+assert.ok(Math.abs(west.pose.x - 8) < 1e-6 && Math.abs(west.pose.y + 79.22) < 1e-6)
+assert.equal(friday.at(5.5).visible.find(v => v.agent.id === 'L5A-V000122')?.lane, 'S_in_4')
+assert.ok(zero.visible.some(v => v.agent.body === 'walk'))
+assert.ok(zero.visible.some(v => v.lane?.startsWith('slip_')))
+const restored = decodeFriday(JSON.parse(JSON.stringify(friday.replay)))
+// JSON normalises a SUMO acceleration of -0.00 to 0.
+assert.equal(JSON.stringify(restored.at(36.5).visible), JSON.stringify(friday.at(36.5).visible))
+const brief = () => structuredClone({ ...friday.replay, frames: friday.replay.frames.slice(0,2) })
+const badTime = brief()
+badTime.frames[1].time = 0
+assert.throws(() => decodeFriday(badTime), /时间轴/)
+assert.throws(() => decodeFriday({...brief(),network:'old'}), /路网/)
+const badLane = brief()
+badLane.frames[0].objects[0].lane = 'W_in_99'
+assert.throws(() => decodeFriday(badLane), /0 秒.*L5A-V000041.*W_in_99/)
+const duplicate = brief()
+duplicate.frames[0].objects.push(duplicate.frames[0].objects[0])
+assert.throws(() => decodeFriday(duplicate), /重复/)
+const lights = brief()
+lights.frames[0].lights.S.walkIn = true
+assert.throws(() => decodeFriday(lights), /信号摘要/)
+console.log('周五人车短回放通过，含分向行人灯、车道映射、导入往返和错误拒绝。')

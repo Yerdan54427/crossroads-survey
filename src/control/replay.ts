@@ -15,16 +15,22 @@ type Plan = {
   with_recovery: Metrics; initial: Metrics
   green: number[]; edits: [number, Direction, number, string, string][]; limited: number
 }
+export interface Flow {
+  arm: Direction; label: string; percent: number; realized: number; before: number; after: number
+  enteredBefore: number; enteredAfter: number; turns: Record<string,[number,number]>
+}
 export interface Decision {
+  engine?: string; codes?: string[]; flow?: Flow; appliedFlow?: Flow; plan_route_hash?: string
+  audit?: {route_hash:string; events:{ t:number; decision:string; arm:Direction; gain:number; risk:number; reason:string }[]}[]
   text: string; seed: number; route_hash: string; start: number; end: number; finish: number
   goal: { label: string; target: string; arms: string; seconds: number; duration: number; mode: string; strength: string }
   base: Plan; plan: Plan; target_saved: number; saved: number; after_saved: number; changed: boolean
   variants: { name: string; reason: string; metrics: Metrics; target_wait: number; eligible: boolean }[]
   choice: number
 }
-export type Example = { result: Decision; tracks: string }
+export type Example = { result: Decision; tracks: string; timing?: Example }
 type Path = [string, Body, number, number, number[]]
-type Tracks = { frames: number[][]; trips: Path[]; signal_sha256: string }
+type Tracks = { frames: number[][]; trips: Path[]; signal_sha256: string; demand_sha256?:string; planned?:number; entered?:number }
 interface Recording {
   version: number; seed: number; route_hash: string; start: number; end: number; finish: number
   base: Tracks; plan: Tracks | null
@@ -48,6 +54,7 @@ export function phaseAt(lights: Span[], time: number) {
 }
 
 const descriptions: Record<string, string> = {
+  beforeFlow:'原车流', afterFlow:'调整后车流',
   base:'沿用原配时', early:'提前结束其他方向绿灯', both:'提前切相并延长目标绿灯', hold:'延长目标绿灯',
   set:'按指定秒数放行', add:'增加绿灯时长', cut:'缩短绿灯时长', fixed:'参考固定配时',
   demand:'响应近端来车', clear:'空闲时提前切相', ppo:'窗口内只用 PPO',
@@ -137,14 +144,48 @@ function scene(record: Tracks, row: Plan, r: Decision): Simulation {
 }
 
 export async function decode({result:r, tracks}: Example): Promise<Pair> {
+  if (typeof tracks !== 'string' || tracks.length > 12*1024*1024) throw Error('回放文件大小不匹配。')
+  if (typeof r.text!=='string' || !Number.isInteger(r.seed) || r.seed<78000000 || r.seed>=78000120 ||
+     typeof r.goal.arms!=='string' || r.goal.duration!==r.end-r.start ||
+     !Array.isArray(r.variants) || !r.variants[r.choice] ||
+     r.variants.some(v=>typeof v.name!=='string' || !Number.isFinite(v.target_wait) || !Number.isFinite(v.metrics.wait)) ||
+     !Array.isArray(r.plan.edits) || (r.codes && !Array.isArray(r.codes)) ||
+     (r.audit && (!Array.isArray(r.audit) || r.audit.some(item=>!Array.isArray(item.events) ||
+       item.events.some(e=>!Number.isFinite(e.gain) || !Number.isFinite(e.risk))))))
+    throw Error('方案信息与回放不匹配。')
   const raw = Uint8Array.from(atob(tracks), c => c.charCodeAt(0))
   const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))
-  const data: Recording = await new Response(stream).json()
+  const reader = stream.getReader(), decoder = new TextDecoder()
+  let bytes = 0, text = ''
+  while (true) {
+    const {value, done} = await reader.read()
+    if (done) break
+    bytes += value.byteLength
+    if (bytes > 32*1024*1024) { await reader.cancel(); throw Error('回放展开大小不匹配。') }
+    text += decoder.decode(value, {stream:true})
+  }
+  const data: Recording = JSON.parse(text+decoder.decode())
   if (data.version !== 1 || data.route_hash !== r.route_hash || data.seed !== r.seed ||
      data.start !== r.start || data.end !== r.end || data.finish !== r.finish ||
      ![r.start,r.end,r.finish].every(t => Number.isInteger(t) && t%5 === 0) ||
      !(0 <= r.start && r.start < r.end && r.end <= r.finish && r.finish <= 1650))
     throw Error('车流或仿真时段与结果不匹配。')
+  if (r.engine && (data.base.demand_sha256!==r.route_hash ||
+     (data.plan && data.plan.demand_sha256!==(r.plan_route_hash ?? r.route_hash))))
+    throw Error('需求摘要与回放不匹配。')
+  if (r.flow) {
+    const f = r.flow, counts = Object.values(f.turns)
+    if (r.goal.arms!==f.arm || !dirs.includes(f.arm) || f.label!==cn[f.arm]+'进口' ||
+        !Number.isFinite(f.percent) || !Number.isFinite(f.realized) ||
+        counts.some(c=>c.length!==2 || !c.every(n=>Number.isInteger(n) && n>=0)) ||
+        counts.reduce((n,c)=>n+c[0],0)!==f.before || counts.reduce((n,c)=>n+c[1],0)!==f.after)
+      throw Error('进口或转向合计与回放不匹配。')
+  }
+  if (r.flow && (!r.engine || !data.plan || !r.plan_route_hash || r.plan_route_hash===r.route_hash ||
+      data.base.planned!==r.flow.before || data.plan.planned!==r.flow.after ||
+      data.base.entered!==r.flow.enteredBefore || data.plan.entered!==r.flow.enteredAfter ||
+      !equal(data.base.frames[0],data.plan.frames[0]))) throw Error('车流变化与回放不匹配。')
+  if (!r.flow && r.plan_route_hash && r.plan_route_hash!==r.route_hash) throw Error('配时对照的车流不匹配。')
   // Sharing positions never bypasses validation of the command's own result.
   await Promise.all([verify(data.base,r.base,r), verify(data.plan ?? data.base,r.plan,r)])
   if (!data.plan && !(['initial','metrics','with_recovery'] as const).every(k => sameMetrics(r.base[k],r.plan[k])))
@@ -164,7 +205,8 @@ export function exportFile(r: Decision, type: 'json' | 'csv') {
       const cut = a < r.end && r.end < b ? [a,r.end,b] : [a,b]
       for (let i = 1; i < cut.length; i++) {
         const from = cut[i-1], to = cut[i]
-        rows.push([key === 'base' ? '原方案' : '指令方案', from,to,to-from,cn[arm],
+        const name = r.flow ? (key==='base' ? '原车流' : '新车流') : (key==='base' ? '原方案' : '指令方案')
+        rows.push([name, from,to,to-from,cn[arm],
           {g:'绿',y:'黄',r:'全红'}[light],from >= r.end ? '恢复段':'指令段'].join(','))
       }
     }

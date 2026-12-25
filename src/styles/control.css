@@ -1,4 +1,19 @@
 /* Keep the survey's warm background, rounded cards and blue action colour. */
+.v5-bar,.v5-title,.v5-presets,.v5-compare {display:flex;align-items:center;gap:.65em;flex-wrap:wrap}
+.v5-bar {margin-bottom:var(--space);padding:14px var(--pad);gap:1em}
+.v5-title b {color:var(--accent);font-size:1.16em}
+.v5-title span,.v5-tip,.v5-compare span {color:var(--grey);font-size:.92em}
+.v5-presets button,.v5-compare button {border:1px solid #d5e3ed;border-radius:9px;padding:.55em .85em;color:#27638d;font-weight:600;background:white}
+.v5-presets button[aria-pressed=true],.v5-compare button[aria-pressed=true] {color:white;background:#0972ba;border-color:#0972ba}
+.v5-bar .export {margin-left:auto}
+.v5-compare {margin:0 0 var(--space)}
+.flow-facts {margin:.7em 0 .4em;padding:.7em .85em;border-radius:10px;background:#ecf7f4;color:#11604d}
+.flow-facts p {margin-top:3px;font-size:.92em}
+.audit {color:var(--grey);padding:.85em 0;border-top:1px solid var(--rule)}
+.audit summary {cursor:pointer;color:var(--accent);font-weight:650}
+.audit b {display:block;margin:12px 0;color:var(--text)}
+.audit .scroll {max-height:235px;overflow:auto}
+@media(max-width:720px){.v5-bar .export{margin:0}.v5-presets{gap:.35em}.v5-presets button{font-size:12px;padding:.62em .55em}}
 .signal-lab {
   --pad:clamp(15px,1.32vw,23px);
   --space:clamp(12px,1.15vw,20px);
@@ -11,6 +26,9 @@
   font-size:clamp(13px,.97vw,16px);
   font-variant-numeric:tabular-nums;
 }
+.mode-switch {display:flex;gap:6px;margin-bottom:var(--space);width:fit-content;background:white;border-radius:13px;padding:4px;box-shadow:0 2px 9px #5d554113}
+.mode-switch button {color:var(--grey);padding:9px 17px;border-radius:10px;font-size:1em;font-weight:650}
+.mode-switch button[aria-pressed=true] {background:var(--accent);color:white}
 .workspace,.tables {display:grid;gap:var(--space);grid-template-columns:minmax(0,1fr) clamp(342px,29vw,438px);align-items:stretch}
 aside {display:flex;flex-direction:column;gap:var(--space);min-width:0}
 .scene.card {padding:0;overflow:hidden;display:flex;flex-direction:column;min-height:clamp(580px,78svh,855px)}

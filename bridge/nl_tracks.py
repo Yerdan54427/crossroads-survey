@@ -91,11 +91,12 @@ def sample(cars, tick, types):
         trip[4].append(code)
 
 
-def replay(r, tag, route, types, prefix):
+def replay(r, tag, route, types, prefix, cohort=None):
     plan = r[tag]
     start, end, finish = r['start'], r['end'], r['finish']
     require([s[0] for s in plan['samples']] == list(range(start, finish+1, 5)), 'missing sample')
     cars, frames = {}, []
+    entered = set()
     traffic.start(route, r['seed'])
     c = traffic.Controller()
     elapsed = -330
@@ -120,6 +121,8 @@ def replay(r, tag, route, types, prefix):
             c._measure()
             elapsed += 1
             if collect:
+                if cohort is not None and elapsed <= end:
+                    entered.update(cohort.intersection(sim.simulation.getDepartedIDList()))
                 capture()
 
     try:
@@ -145,7 +148,10 @@ def replay(r, tag, route, types, prefix):
                     and arm in arms and len(arm) == 1 and light in ('g', 'y', 'r'), 'invalid signal span')
             advance(3 * arms.index(arm) + 'gyr'.index(light), b-a, True)
         require(elapsed == finish and c.collisions == c.teleports == 0, 'invalid SUMO replay')
-        return dict(frames=frames, trips=list(cars.values()), signal_sha256=signal_sha256(plan['spans']))
+        record = dict(frames=frames, trips=list(cars.values()), signal_sha256=signal_sha256(plan['spans']))
+        if cohort is not None:
+            record.update(entered=len(entered), planned=len(cohort))
+        return record
     finally:
         sim.close()
 

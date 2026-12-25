@@ -2,13 +2,24 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ArrowRight, Play, Pause, SkipBack, SkipForward, Sparkles, Download, Clock3, Power, Flag, ChevronRight } from 'lucide-vue-next'
 import Intersection from '../control/Intersection.vue'
+import FridayControl from '../control/FridayControl.vue'
 import raw from '../control/examples.json?raw'
+import { saveFile } from '../download'
 import { cases, clock, cn, colors, decode, describe, dirs, exportFile, fmt, ink, label, phaseAt, signed, tone,
   type Decision, type Example, type Pair, type Side } from '../control/replay'
 
+const localScenarios = location.protocol === 'http:' && location.hostname === '127.0.0.1' && location.pathname === '/friday'
+const vehicleOnly = ['vehicle','local-v5'].includes(import.meta.env.MODE)
+const friday = ref(localScenarios && !vehicleOnly)
+const demos = Object.values(import.meta.glob('../control/vehicle-demo/*.json', {
+  eager:true, query:'?raw', import:'default',
+})).map(text => JSON.parse(text as string) as Example)
+const packet = shallowRef<Example>()
+const timingView = ref(false), chosenDemo = ref(-1), localV5 = ref(false)
+const upload = ref<HTMLInputElement>()
 const examples: Example[] = JSON.parse(raw)
 // A static deployment (including GitHub Pages) never probes a visitor's machine.
-const canConnect = !import.meta.env.DEV && location.protocol === 'http:' && location.hostname === '127.0.0.1'
+const canConnect = import.meta.env.MODE !== 'vehicle' && !localScenarios && !import.meta.env.DEV && location.protocol === 'http:' && location.hostname === '127.0.0.1'
 const demoLabel = location.protocol === 'file:' ? '离线演示' : import.meta.env.DEV ? '独立预览' : '在线演示'
 const seedName = (id: number) => cases[(id-78000000)%12]
 const groupNumber = (id: number) => Math.floor((id-78000000)/12)
@@ -18,7 +29,11 @@ const draft = ref(''), demo = ref(1), scenario = ref(5), group = ref(0), start =
 const online = ref(false), loaded = ref(false), busy = ref(false), error = ref(false), message = ref('')
 const side = ref<Side>('plan'), time = ref(0), playing = ref(false), speed = ref(1)
 const sides: Side[] = ['base','plan']
-const names = { base:'原方案', plan:'指令方案' }
+const names = computed(() => r.value.flow ? { base:'原车流', plan:'新车流' } : { base:'原方案', plan:'指令方案' })
+const flow = computed(() => r.value.flow ?? packet.value?.result.flow)
+const audits = computed(() => (r.value.audit ?? []).map(a => ({
+  reviews:a.events.length, accepted:a.events.filter(e=>e.decision!=='P').length
+})))
 const frame = (k: Side) => pair.value![k].frames[Math.floor(time.value-r.value.start)]
 const now = computed(() => pair.value ? frame(side.value) : [0,0,0,0,0,0])
 const light = (k: Side) => phaseAt(r.value[k].spans, time.value)
@@ -74,12 +89,24 @@ watch(playing, on => {
 })
 function note(s:string, bad = false) { message.value = s; error.value = bad }
 function invalidate() { if (!busy.value) note('') }
-async function display(ex: Example, i: number) {
+async function display(ex: Example, i: number, demoIndex = -1, timing = false) {
   const ticket = ++generation
   playing.value = false
-  const decoded = await decode(ex)
+  const current = timing && ex.timing ? ex.timing : ex
+  const decoded = await decode(current)
+  if (ex.timing && (ex.result.plan_route_hash!==ex.timing.result.route_hash ||
+        ex.result.seed!==ex.timing.result.seed || ex.result.start!==ex.timing.result.start ||
+        ex.result.end!==ex.timing.result.end || ex.result.finish!==ex.timing.result.finish ||
+        !ex.result.flow || ex.timing.result.flow || ex.timing.timing ||
+        ex.result.plan.metrics.wait!==ex.timing.result.base.metrics.wait ||
+        JSON.stringify(ex.result.plan.samples)!==JSON.stringify(ex.timing.result.base.samples)))
+    throw Error('新需求与配时原方案不匹配。')
   if (ticket !== generation || disposed) return
-  const data = ex.result
+  const sync = packet.value === ex
+  const data = current.result
+  packet.value = ex
+  chosenDemo.value = demoIndex
+  timingView.value = timing
   demo.value = i
   draft.value = data.text
   group.value = groupNumber(data.seed)
@@ -88,8 +115,34 @@ async function display(ex: Example, i: number) {
   r.value = data
   pair.value = decoded
   side.value = 'plan'
-  seek(first.value ?? data.start)
+  seek(sync ? time.value : first.value ?? data.start)
   note('')
+}
+async function loadVehicle(i:number) {
+  if (busy.value || !demos[i]) return
+  try { await display(demos[i],-2,i) }
+  catch { note('车流回放校验未通过，已保留上次结果。',true) }
+}
+async function compareTiming(timing:boolean) {
+  if (!packet.value?.timing || busy.value || timing===timingView.value) return
+  try { await display(packet.value,demo.value,chosenDemo.value,timing) }
+  catch { note('配时回放校验失败，已保留上次结果。',true) }
+}
+function downloadPacket() {
+  if (!packet.value) return
+  saveFile('V5-'+r.value.seed+'-回放.json',new Blob([JSON.stringify(packet.value)],{type:'application/json'}))
+}
+async function importPacket(file?:File) {
+  if (!file || busy.value) return
+  busy.value = true
+  try {
+    if (!file.size || file.size > 16*1024*1024) throw Error()
+    const value = JSON.parse(await file.text()) as Example
+    if (value.timing) await decode(value.timing)
+    await display(value,-3)
+    note('已加载第五轮离线回放。')
+  } catch { note('导入失败，请选择完整的第五轮回放 JSON。已保留原回放。',true) }
+  finally { busy.value = false; if (upload.value) upload.value.value = '' }
 }
 async function loadExample(i:number) {
   if (i<0 || busy.value) return
@@ -104,6 +157,7 @@ async function status() {
   try {
     const data = await (await fetch('/status',{signal:abort.signal,cache:'no-store'})).json()
     online.value = data.app === 'crossroads-natural-v1' && data.configured
+    localV5.value = online.value && data.backend === 'local-v5'
     loaded.value = online.value && data.ready
   } catch { online.value = loaded.value = false }
 }
@@ -125,7 +179,11 @@ async function send(mode:'run'|'preview'|'stop') {
     if (!response.ok && data.ok) throw Error('请求失败')
     if (!data.ok) { note((data.error || '未能执行。')+' 当前回放未改变。',true); return }
     if (mode === 'stop') note('已释放模型。下次提交时会重新加载。')
-    else if (mode === 'preview') note('解析结果　'+goalText(data.result.goal)+'。当前回放未改变。')
+    else if (mode === 'preview') {
+      const {goal,flow:f,codes} = data.result
+      const shift = f ? f.label+'计划发车 '+f.before+' → '+f.after+' 辆（'+signed(f.realized)+'%）。' : ''
+      note((codes ? '7B 已解析　' : '解析结果　')+shift+goalText(goal)+'。当前回放未改变。')
+    }
     else {
       await display(data,-1)
       note('新方案已载入。模型空闲 3 分钟后自动释放。')
@@ -138,12 +196,14 @@ async function send(mode:'run'|'preview'|'stop') {
   finally { window.clearInterval(timer); busy.value=false; void status() }
 }
 function key(e:KeyboardEvent) {
+  if (friday.value) return
   if (/INPUT|SELECT|TEXTAREA|BUTTON|SUMMARY|A/.test((e.target as HTMLElement)?.tagName) || document.querySelector('dialog[open]')) return
   if (e.code === 'Space') { e.preventDefault(); play() }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); seek(time.value + (e.key==='ArrowLeft'?-5:5)) }
 }
 onMounted(() => {
-  void loadExample(1)
+  if (vehicleOnly && demos.length) void loadVehicle(0)
+  else void loadExample(1)
   void status()
   if (canConnect) poll = window.setInterval(status,12000)
   window.addEventListener('keydown',key)
@@ -159,6 +219,29 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="signal-lab">
+    <nav v-if="!vehicleOnly" class="mode-switch" aria-label="智能配时模式">
+      <button :aria-pressed="!friday" @click="friday=false">指令配时</button>
+      <button :aria-pressed="friday" :disabled="busy" @click="playing=false; friday=true">{{ localScenarios ? '周五车流推演' : '周五人车回放' }}</button>
+    </nav>
+    <FridayControl v-if="!vehicleOnly && (friday || localScenarios)" v-show="friday" :active="friday" :local="localScenarios" />
+    <template v-if="!friday">
+    <section class="v5-bar card" aria-label="第五轮车流推演">
+      <div class="v5-title"><b>7B + PPO</b><span>第五轮 · 车辆仿真</span></div>
+      <div class="v5-presets">
+        <button v-for="(q,i) in demos" :key="i" :aria-pressed="i===chosenDemo" :disabled="busy"
+          :title="q.result.text" @click="loadVehicle(i)">{{ q.result.flow!.label }} {{ signed(q.result.flow!.percent) }}%{{ q.timing?' · 优先放行':'' }}</button>
+      </div>
+      <div class="export">
+        <button :disabled="busy || !packet" @click="downloadPacket">下载回放</button>
+        <button :disabled="busy" @click="upload?.click()">导入回放</button>
+        <input hidden ref="upload" type="file" accept=".json" aria-label="第五轮回放文件" @change="importPacket(($event.target as HTMLInputElement).files?.[0])">
+      </div>
+    </section>
+    <div v-if="packet?.timing" class="v5-compare">
+      <button :aria-pressed="!timingView" @click="compareTiming(false)">① 看车流变化</button>
+      <button :aria-pressed="timingView" @click="compareTiming(true)">② 看新车流下的配时</button>
+      <span>{{ timingView?'同一批新车流，比较默认联合控制与优先配时。':'两组都由 7B + PPO 动态配时，只改变车辆出发计划。' }}</span>
+    </div>
     <div class="workspace">
       <section class="scene card" aria-label="三维仿真对照">
         <div class="scene-head">
@@ -208,15 +291,16 @@ onBeforeUnmount(() => {
         <section class="card composer">
           <div class="row">
             <h2><Sparkles />自然语言配时</h2>
-            <span class="source">{{ online ? '完整配时' : demoLabel + ' · 仅回放' }}</span>
+            <span class="source">{{ online ? (localV5 ? '本机 7B + PPO' : '完整配时') : demoLabel + ' · 仅回放' }}</span>
           </div>
           <label class="examples">示例回放
             <select :value="demo" :disabled="busy" aria-label="示例回放" @change="loadExample(Number(($event.target as HTMLSelectElement).value))">
-              <option v-if="demo===-1" value="-1" disabled>本次新指令</option>
+              <option v-if="demo<0" :value="demo" disabled>{{ demo===-1?'本次新指令':demo===-2?'切换到原有配时示例':'已导入的回放' }}</option>
               <option v-for="i in options" :key="i" :value="i">{{ examples[i].result.text }}</option>
             </select>
           </label>
           <template v-if="online">
+            <p v-if="localV5" class="v5-tip">可输入“西进口车流增加10%”，也可追加“并优先疏通西进口”。</p>
             <textarea v-model="draft" maxlength="120" rows="2" aria-label="配时目标" placeholder="例如，未来五分钟优先疏通北进口"
               :disabled="busy" @input="invalidate" @keydown.ctrl.enter.prevent="send('run')"></textarea>
             <div class="conditions">
@@ -237,7 +321,7 @@ onBeforeUnmount(() => {
             <button v-if="loaded" class="link release" :disabled="busy" @click="send('stop')"><Power />释放模型</button>
           </template>
           <div v-else class="offline">
-            <p>可切换 {{ examples.length }} 组预计算的 SUMO 回放，比较同一车流下的两套配时。</p>
+            <p>上方为 {{ demos.length }} 组车流推演，下拉框另有 {{ examples.length }} 组配时示例。均可离线播放。</p>
             <p v-if="canConnect">本机桥接服务未就绪。请检查第五轮客户端配置或重新启动服务。</p>
             <p v-else>此页面不能提交新指令。完整配时需要在已接入第五轮服务的电脑上启动本地客户端。</p>
           </div>
@@ -245,18 +329,24 @@ onBeforeUnmount(() => {
         </section>
         <section class="card report">
           <div class="row">
-            <h3>配时效果</h3>
+            <h3>{{ r.flow?'车流影响':'配时效果' }}</h3>
             <span class="source">{{ demo===-1?'本次计算':'已验证回放' }}</span>
           </div>
           <p class="title">{{ r.text }}</p>
+          <div class="flow-facts" v-if="flow">
+            <b>{{ flow.label }}计划发车　{{ flow.before }} → {{ flow.after }} 辆</b>
+            <p>取整后 {{ signed(flow.realized) }}%　实际入网 {{ flow.enteredBefore }} → {{ flow.enteredAfter }} 辆</p>
+            <p><span v-for="(count,k) in flow.turns" :key="k">{{ k }} {{ count[0] }}→{{ count[1] }}　</span></p>
+          </div>
           <small>{{ seedName(r.seed) }} · 第 {{ groupNumber(r.seed)+1 }} 组 · {{ clock(r.start) }} – {{ clock(r.end) }}</small>
           <div class="totals" v-for="m in metrics" :key="m.label">
             <div>{{ m.label }}<small>{{ fmt(m.old) }} → {{ fmt(m.next) }} {{ m.unit }}</small></div>
             <b :class="tone(m.diff)">{{ m.diff === 0 ? '持平' : (m.label==='通过量'? signed(m.diff):signed(-m.diff)) }}<small v-if="m.diff"> {{ m.unit }}</small></b>
           </div>
           <div class="reason">
-            <b>{{ change }}</b>
-            <p v-if="direct">指定秒数优先执行，可能增加全口等待。{{ r.plan.limited ? '部分绿灯已触及时长限制。':'' }}</p>
+            <b>{{ r.flow?'保持同一控制策略，调整来车量':change }}</b>
+            <p v-if="r.flow">车流改变后，控制器根据实时排队重新配时。等待差值包含需求变化的影响。</p>
+            <p v-else-if="direct">指定秒数优先执行，可能增加全口等待。{{ r.plan.limited ? '部分绿灯已触及时长限制。':'' }}</p>
             <p v-else-if="!r.changed && r.goal.mode!=='base'">备选方案未能同时降低目标等待并满足其他方向的限制。</p>
             <p v-else>指令结束后回到原控制器，含恢复段全口等待变化 {{ signed(-r.after_saved) }} 车秒。</p>
           </div>
@@ -265,7 +355,7 @@ onBeforeUnmount(() => {
     </div>
     <section class="card details">
       <div class="row">
-        <div><h3>同一车流下的配时对照</h3>
+        <div><h3>{{ r.flow?'同一控制策略下的车流对照':'同一车流下的配时对照' }}</h3>
           <p>{{ goalText(r.goal) }}　·　车流 {{ r.seed }}　·　{{ r.variants.length }} 个方案</p></div>
         <div class="export"><button @click="exportFile(r,'csv')"><Download/>配时 CSV</button><button @click="exportFile(r,'json')"><Download/>结果 JSON</button></div>
       </div>
@@ -279,13 +369,25 @@ onBeforeUnmount(() => {
           </tr></tbody>
         </table></div>
         <div class="scroll"><table>
-          <thead><tr><th>方案</th><th>目标等待</th><th>全口等待</th><th>选择依据</th></tr></thead>
+          <thead><tr><th>方案</th><th>目标等待</th><th>全口等待</th><th>{{ r.flow?'数据来源':'选择依据' }}</th></tr></thead>
           <tbody><tr v-for="(v,i) in r.variants" :key="i" :class="{emphasis:i===r.choice}">
             <td>{{ describe(v.name) }}</td><td>{{ fmt(v.target_wait) }}</td><td>{{ fmt(v.metrics.wait) }}</td>
-            <td>{{ i===r.choice?'已采用':i===0?'原方案':rejection[v.reason] }}</td>
+            <td>{{ r.flow?'实跑对照':i===r.choice?'已采用':i===0?'原方案':rejection[v.reason] }}</td>
           </tr></tbody>
         </table></div>
       </div>
+      <details class="audit" v-if="r.audit?.length">
+        <summary>查看 7B 判断与 PPO 执行记录 · {{ r.codes?.join(' / ') }}</summary>
+        <p>本机使用 Qwen2.5-7B-Instruct Q4_K_M 和第五轮 LoRA。PPO 每 5 秒决策，7B 在可干预时估算收益和风险。</p>
+        <div v-for="(run,i) in r.audit" :key="run.route_hash">
+          <b>{{ r.flow ? (i?'新车流':'原车流') : '默认联合控制' }}　评估 {{ audits[i].reviews }} 次，采纳干预 {{ audits[i].accepted }} 次</b>
+          <div class="scroll"><table>
+            <thead><tr><th>时刻</th><th>进口</th><th>预测收益（车秒）</th><th>风险</th><th>执行</th></tr></thead>
+            <tbody><tr v-for="e in run.events" :key="e.t"><td>{{ clock(e.t) }}</td><td>{{ cn[e.arm] }}</td>
+              <td>{{ e.gain.toFixed(1) }}</td><td>{{ (100*e.risk).toFixed(1) }}%</td><td>{{ e.decision==='P'?'沿用 PPO':e.decision==='H'?'延长 5 秒':'提前切相' }}</td></tr></tbody>
+          </table></div>
+        </div>
+      </details>
       <div class="edits" v-if="r.plan.edits.length">
         <b>跳到调整时刻</b>
         <button v-for="[t,d,,action] in r.plan.edits" :key="t" @click="side='plan';seek(t)">
@@ -296,6 +398,7 @@ onBeforeUnmount(() => {
       <p>基线为第五轮 PPO 与 7B 动作收益及风险评估。使用已知测试车流试算，优先指令允许全口等待最多增加 8%。明确指定秒数时按相位边界执行。每条指令独立计算。</p>
       <p>第五轮使用简化路网，东、南、北进口的直行车道各比首页少一条。轨迹按转向与逐秒进度映射，额外车道不分摊车流。排队、通过量和等待来自原仿真，包含画面外车辆。右转让行，未模拟行人。结果仅适用于该仿真路网。</p>
     </section>
+    </template>
   </main>
 </template>
 

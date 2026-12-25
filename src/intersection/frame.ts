@@ -33,6 +33,9 @@ export type Lights = Record<
     straight: Light
     walkIn: boolean
     walkOut: boolean
+    // The optional permissions describe walkers starting on the median.
+    walkInFromRefuge?: boolean
+    walkOutFromRefuge?: boolean
   }
 >
 export interface Queue {
