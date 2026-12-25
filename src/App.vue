@@ -6,6 +6,7 @@ import { pendingPage, pageFailed } from './router'
 import { isSunday, selectSunday, loadingSunday, sundayError } from './survey/day'
 import Dialog from './components/Dialog.vue'
 import DownloadData from './components/DownloadData.vue'
+const sumoUrl = import.meta.env.MODE === 'offline' ? './public/sumo-3d.html' : './sumo-3d.html'
 const help = ref(false)
 const full = ref(false)
 document.addEventListener('fullscreenchange', () => (full.value = !!document.fullscreenElement))
@@ -33,6 +34,7 @@ async function toggleFull() {
         <RouterLink to="/">首页</RouterLink>
         <RouterLink to="/control">智能配时</RouterLink>
         <RouterLink to="/analysis">成果分析</RouterLink>
+        <a :href="sumoUrl" target="_blank" rel="noopener" title="在新标签页打开 SUMO 3D">SUMO 3D</a>
         <DownloadData />
       </nav>
       <div class="utilities">
@@ -170,6 +172,15 @@ async function toggleFull() {
   }
   .dated-shell .topbar {
     gap: 6px;
+  }
+}
+@media (max-width: 360px) {
+  .dated-shell .topbar nav {
+    gap: 2px;
+  }
+  .dated-shell .topbar nav :is(a, .download-data) {
+    font-size: 11px;
+    padding-inline: 1px;
   }
 }
 </style>
